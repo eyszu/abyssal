@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abyssal demo</title>
+<style>
+  :root { --bg:#0b1220; --card:#111a2e; --ink:#e6edf7; --mute:#8aa0bd; --accent:#22d3ee; --line:#223049; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { margin:0 0 4px; } h1 span { color:var(--accent); }
+  p.sub { color:var(--mute); margin:0 0 24px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  h2 { margin:0 0 12px; font-size:1rem; color:var(--accent); }
+  input[type=text], select { background:#0b1220; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
+  button { background:var(--accent); color:#04222a; border:0; border-radius:8px; padding:8px 14px; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--ink); border:1px solid var(--line); }
+  ul { list-style:none; margin:12px 0 0; padding:0; }
+  li { display:flex; gap:10px; align-items:center; padding:6px 0; border-top:1px solid var(--line); }
+  li.done span { text-decoration:line-through; color:var(--mute); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .err { color:#fb7185; } .mute { color:var(--mute); }
+  [a-cloak] { display:none; }
+  .card { border:1px dashed var(--line); border-radius:8px; padding:10px; margin-top:8px; }
+</style>
+</head>
+<body>
+<main a-cloak id="app">
+  <h1><span>Abyssal</span> demo</h1>
+  <p class="sub">Abyssal Signals. Add <code>?abyssal-debug</code> to the URL for debug mode.</p>
+
+  <section>
+    <h2>Bindings &amp; signals</h2>
+    <div class="row">
+      <input type="text" a-model="name" placeholder="your name">
+      <button @click="count++">Clicked {{ count }} times</button>
+      <button class="ghost" @click="count = 0" a-show="count > 0">reset</button>
+    </div>
+    <p>Hello, <b>{{ name || 'stranger' }}</b>. Double count is {{ double }}.</p>
+  </section>
+
+  <section>
+    <h2>Todos (store + a-for + a-key)</h2>
+    <form class="row" @submit.prevent="add()">
+      <input type="text" a-model="draft" placeholder="what needs doing?">
+      <button>Add</button>
+    </form>
+    <ul>
+      <li a-for="t in todos.items" a-key="t.id" :class="{ done: t.done }">
+        <input type="checkbox" a-model="t.done">
+        <span>{{ $index + 1 }}. {{ t.title }}</span>
+        <button class="ghost" @click="remove(t.id)">✕</button>
+      </li>
+    </ul>
+    <p class="mute" a-if="todos.items.length === 0">Nothing here yet.</p>
+    <p class="mute">{{ remaining }} of {{ todos.items.length }} remaining</p>
+  </section>
+
+  <section>
+    <h2>axios + resource()</h2>
+    <p class="mute">axios is used exactly as normal. <code>resource()</code> just wraps any promise.</p>
+    <div class="row">
+      <label>User id
+        <select a-model.number="userId">
+          <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+        </select>
+      </label>
+      <button class="ghost" @click="user.refetch()">Refetch</button>
+    </div>
+    <div class="card">
+      <span a-show="user.loading" class="mute">Loading…</span>
+      <span a-if="user.error" class="err">Failed: {{ user.error.message }}</span>
+      <div a-if="user.data">
+        <b>{{ user.data.name }}</b> · {{ user.data.email }}<br>
+        <span class="mute">{{ user.data.company.name }}</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Component</h2>
+    <x-counter label="Stars" :start="3"></x-counter>
+    <x-counter label="Hearts" :start="10" @change="last = $event">
+      <em>Slot content stays in the parent scope: {{ name || 'stranger' }}</em>
+    </x-counter>
+    <p class="mute">Last change event: {{ last }}</p>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/axios@1.7.9/dist/axios.min.js"></script>
+<script type="module">
+  import { signal, computed, store, resource, component, mount } from './abyssal.js';
+
+  component('x-counter', {
+    props: ['label', 'start'],
+    template: `
+      <div class="row card">
+        <b>{{ label }}</b>
+        <button class="ghost" @click="add(-1)">−</button>
+        <span>{{ n }}</span>
+        <button class="ghost" @click="add(1)">+</button>
+        <slot></slot>
+      </div>`,
+    setup(props, { emit }) {
+      const n = signal(Number(props.start()) || 0);
+      return { n, add(d) { n.update(v => v + d); emit('change', `${props.label()} → ${n.peek()}`); } };
+    },
+  });
+
+  mount('#app', () => {
+    const name = signal('');
+    const count = signal(0);
+    const draft = signal('');
+    const last = signal('—');
+    const userId = signal(1);
+    const todos = store({ items: [
+      { id: 1, title: 'Try Abyssal', done: true },
+      { id: 2, title: 'Open devtools with ?abyssal-debug', done: false },
+    ] }, { name: 'todos' });
+    let nextId = 3;
+
+    // axios works as-is; resource tracks userId and cancels stale requests via AbortSignal.
+    const user = resource(
+      ({ signal: abort }) => axios.get(`https://jsonplaceholder.typicode.com/users/${userId()}`, { signal: abort }).then(r => r.data),
+      { name: 'user' },
+    );
+
+    return {
+      name, count, draft, last, userId, todos, user,
+      double: computed(() => count() * 2),
+      remaining: computed(() => todos.items.filter(t => !t.done).length),
+      add() { const t = draft().trim(); if (!t) return; todos.items.push({ id: nextId++, title: t, done: false }); draft.set(''); },
+      remove(id) { const i = todos.items.findIndex(t => t.id === id); if (i >= 0) todos.items.splice(i, 1); },
+    };
+  });
+</script>
+</body>
+</html>
