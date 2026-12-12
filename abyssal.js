@@ -1,6 +1,6 @@
-/*! Abyssal 0.1.0 — template-first UI with fine-grained signals. MIT */
+/*! Abyssal 0.1.1 — template-first UI with fine-grained signals. MIT */
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const KIND = Symbol('abyssal.kind');
 const META = Symbol('abyssal.meta');
 const ITER = Symbol('abyssal.iter');
@@ -566,6 +566,7 @@ function compileChildren(parent, scope) {
 function compileElement(el, scope) {
   if (el.hasAttribute('a-ignore')) return;
   const tag = el.localName;
+  if (tag === 'router-view') return directiveView(el, scope);
   if (tag === 'script' || tag === 'style' || tag === 'template') return;
   let v;
   if ((v = el.getAttribute('a-for')) != null) return directiveFor(el, scope, v);
@@ -925,6 +926,7 @@ function mountComponent(host, def, pscope) {
         note('emit', { component: tag, event: name, detail });
         host.dispatchEvent(ev);
       },
+      router: currentRouter,
       onMount: (fn) => mounts.push(fn),
       onCleanup: (fn) => owner.cleanups.push(fn),
     };
@@ -976,6 +978,132 @@ export function directive(name, fn) {
   customDirectives.set(name, fn);
 }
 
+/* ───────────────────────── Router ─────────────────────────
+ *   const r = router([
+ *     { path: '/', component: 'k-feed', meta: { auth: true }, title: 'Home' },
+ *     { path: '/u/:id', component: 'k-profile' },
+ *     { path: '*', component: 'k-notfound' },
+ *   ], { guard(to, from) { if (to.meta.auth && !signedIn()) return '/login'; } });
+ *
+ *   <router-view></router-view>           renders the matched component
+ *   <a href="/u/42">…</a>                 same-origin links navigate without a reload
+ *   r.route()                             signal: { path, fullPath, query, hash, params, meta, component, title }
+ *   r.navigate('/x') / r.replace('/x') / r.back()
+ *
+ * The view remounts when the path changes, not when only the query string does;
+ * components that care read route().query inside an effect.
+ * Inside components the router is available as ctx.router.
+ * The server must answer every page URL with the same index.html.
+ */
+let currentRouter = null;
+
+function compilePattern(path) {
+  const names = [];
+  const src = path.split('/').filter(Boolean).map((seg) => {
+    if (seg === '*') { names.push('*'); return '(.*)'; }
+    if (seg[0] === ':') { names.push(seg.slice(1)); return '([^/]+)'; }
+    return seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }).join('/');
+  return { names, re: new RegExp('^/' + src + '/?$') };
+}
+
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch (_) { return s; } };
+
+export function router(routes, opts = {}) {
+  if (typeof window === 'undefined') throw new Error('[Abyssal] router() needs a browser.');
+  if (currentRouter) currentRouter.dispose();
+  const table = routes.map((r) => ({ ...r, ...compilePattern(r.path) }));
+  const route = signal(null, { name: 'route' });
+  const EXTERNAL = opts.external || ['/api/', '/static/', '/uploads/'];
+
+  function resolve(url) {
+    const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : '/';
+    let hit = null, params = {};
+    for (const r of table) {
+      const m = r.re.exec(path);
+      if (!m) continue;
+      hit = r;
+      r.names.forEach((n, i) => { params[n] = safeDecode(m[i + 1] || ''); });
+      break;
+    }
+    return {
+      path, fullPath: path + url.search + url.hash, query: Object.fromEntries(url.searchParams), hash: url.hash,
+      params, meta: (hit && hit.meta) || {}, component: hit ? hit.component : null, title: hit ? hit.title : undefined,
+    };
+  }
+
+  function apply(href, mode, depth = 0) {
+    const url = new URL(href, location.href);
+    const next = resolve(url);
+    if (opts.guard) {
+      const to = untrack(() => opts.guard(next, route()));
+      if (typeof to === 'string') {
+        if (depth > 8) throw new Error(`[Abyssal] router guard redirected more than 8 times (last: ${to}).`);
+        return apply(to, 'replace', depth + 1);
+      }
+    }
+    const here = location.pathname + location.search + location.hash;
+    const prev = route();
+    if (mode === 'push' && next.fullPath !== here) window.history.pushState(null, '', next.fullPath);
+    else if (mode === 'replace' && next.fullPath !== here) window.history.replaceState(null, '', next.fullPath);
+    route.set(next);
+    if (next.title) document.title = opts.title ? opts.title(next.title) : next.title;
+    if (mode === 'push' && (!prev || prev.path !== next.path)) window.scrollTo(0, 0);
+  }
+
+  const onPop = () => apply(location.pathname + location.search + location.hash, 'pop');
+  const onClick = (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download') || a.getAttribute('rel') === 'external') return;
+    const url = new URL(a.href, location.href);
+    if (url.origin !== location.origin || EXTERNAL.some((p) => url.pathname.startsWith(p))) return;
+    if (url.pathname === location.pathname && url.search === location.search && url.hash) return; // in-page anchor
+    e.preventDefault();
+    apply(url.pathname + url.search + url.hash, 'push');
+  };
+  window.addEventListener('popstate', onPop);
+  document.addEventListener('click', onClick);
+
+  const api = {
+    route,
+    navigate: (to) => apply(to, 'push'),
+    replace: (to) => apply(to, 'replace'),
+    back: () => window.history.back(),
+    dispose() {
+      window.removeEventListener('popstate', onPop);
+      document.removeEventListener('click', onClick);
+      if (currentRouter === api) currentRouter = null;
+    },
+  };
+  currentRouter = api;
+  apply(location.pathname + location.search + location.hash, 'replace');
+  return api;
+}
+
+function directiveView(el, scope) {
+  if (!currentRouter) fail(new Error('<router-view> needs router([...]) to be called before mount().'), { el, dir: '<router-view>' });
+  const r = currentRouter;
+  const anchor = document.createComment(' router-view ');
+  el.replaceWith(anchor);
+  let node = null, root = null, key = null;
+  const outer = state.owner;
+  if (outer) outer.cleanups.push(() => { if (root) root.dispose(); });
+  createEffect(() => {
+    const cur = r.route();
+    const next = cur && cur.component ? cur.path + '\0' + cur.component : null;
+    untrack(() => {
+      if (next === key) return; // query-only change: keep the page
+      if (root) { root.dispose(); node.remove(); node = root = null; }
+      key = next;
+      if (!next) return;
+      node = document.createElement(cur.component);
+      anchor.parentNode.insertBefore(node, anchor.nextSibling);
+      root = createRoot(() => compileNode(node, scope));
+    });
+  }, 'router-view', anchor);
+}
+
 /* ───────────────────────── Mount ───────────────────────── */
 
 export function mount(target, setup, options = {}) {
@@ -983,7 +1111,7 @@ export function mount(target, setup, options = {}) {
   if (!el) throw new Error(`[Abyssal] mount target "${target}" was not found in the document.`);
   let scope;
   const root = createRoot(() => {
-    const ctx = { el, onCleanup, onMount };
+    const ctx = { el, onCleanup, onMount, router: currentRouter };
     let locals = {};
     try {
       locals = untrack(() => (typeof setup === 'function' ? setup(ctx) : setup)) || {};
@@ -1035,7 +1163,7 @@ function debug(on = true) {
 export const Abyssal = {
   version: VERSION,
   signal, computed, effect, batch, untrack, createRoot, onCleanup, onMount, watch,
-  store, resource, component, directive, mount, isSignal,
+  store, resource, component, directive, mount, isSignal, router,
   debug,
   onError(fn) { errorHandler = fn; },
 };
