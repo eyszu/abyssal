@@ -131,3 +131,7 @@ Reading `a.b.c` where `a` is undefined renders empty, and warns in debug mode. R
 - Expressions use `new Function` with `with`. Under a strict CSP that forbids `unsafe-eval` this will not run. Template expressions are meant to be authored by you, never from user input. Use `a-text`, not `a-html`, for untrusted data.
 - Browser support: anything with ES2020 and Proxy.
 - Run the demo with any static server, e.g. `npx serve .`. ES modules don't load from `file://`.
+
+### Real world application
+
+- [Kaibigan](https://github.com/eyszu/kaibigan)
