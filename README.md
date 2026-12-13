@@ -1,3 +1,5 @@
+<img width="332" height="452" alt="abyssal" src="https://github.com/user-attachments/assets/79610484-20c4-4bbe-89a2-604d6cad96ee" />
+
 # Abyssal
 
 Front-end javascript framework using signals. No build step, no virtual DOM, one ES module.
