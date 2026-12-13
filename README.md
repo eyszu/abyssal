@@ -137,3 +137,4 @@ Reading `a.b.c` where `a` is undefined renders empty, and warns in debug mode. R
 ### Real world application
 
 - [Kaibigan](https://github.com/eyszu/kaibigan)
+- [JAMP-stack-starter](https://github.com/eyszu/JAMP-stack-starter)
